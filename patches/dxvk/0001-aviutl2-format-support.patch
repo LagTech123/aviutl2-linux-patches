@@ -1,65 +1,85 @@
+diff --git a/src/d3d11/d3d11_context_imm.cpp b/src/d3d11/d3d11_context_imm.cpp
+index f638844..0e20047 100644
+--- a/src/d3d11/d3d11_context_imm.cpp
++++ b/src/d3d11/d3d11_context_imm.cpp
+@@ -1,3 +1,4 @@
++#include <immintrin.h>
+ #include "d3d11_cmdlist.h"
+ #include "d3d11_context_imm.h"
+ #include "d3d11_device.h"
+@@ -5,11 +6,34 @@
+ #include "d3d11_texture.h"
+ 
+ #include "../util/util_win32_compat.h"
++#include "../util/util_env.h"
+ 
+ constexpr static uint32_t MinFlushIntervalUs = 750;
+ constexpr static uint32_t IncFlushIntervalUs = 250;
+ constexpr static uint32_t MaxPendingSubmits  = 6;
+ 
++#if defined(__x86_64__) || defined(_M_X64)
++  #if defined(__GNUC__) || defined(__clang__)
++    __attribute__((target("sse4.1")))
++  #endif
++static void copyStreamingLoad(void* dst, const void* src, size_t size) {
++  const __m128i* s = reinterpret_cast<const __m128i*>(src);
++  __m128i* d = reinterpret_cast<__m128i*>(dst);
++  size_t n = size / 16u;
++
++  for (size_t i = 0; i < n; i++)
++    _mm_storeu_si128(d + i, _mm_stream_load_si128(const_cast<__m128i*>(s + i)));
++
++  if (size % 16u)
++    std::memcpy(reinterpret_cast<char*>(dst) + n * 16u,
++                reinterpret_cast<const char*>(src) + n * 16u, size % 16u);
++}
++#else
++static void copyStreamingLoad(void* dst, const void* src, size_t size) {
++  std::memcpy(dst, src, size);
++}
++#endif
++
+ namespace dxvk {
+   
+   D3D11ImmediateContext::D3D11ImmediateContext(
+@@ -627,7 +651,23 @@ namespace dxvk {
+     pResource->NotifyMap(Subresource, MapType);
+ 
+     if (pMappedResource) {
+-      pMappedResource->pData      = pResource->GetMapPtr(Subresource, layout.Offset);
++      void* mapPtr = pResource->GetMapPtr(Subresource, layout.Offset);
++
++      // Reading large host-coherent buffers with regular loads is very slow
++      // on some systems. Give the application a cached shadow copy instead,
++      // filled with streaming loads which are optimized for such memory.
++      if (MapType == D3D11_MAP_READ
++       && mapMode == D3D11_COMMON_TEXTURE_MAP_MODE_STAGING
++       && env::getExeName() == "aviutl2.exe") {
++        void* shadow = pResource->GetMappedShadow(Subresource, layout.Size);
++
++        if (shadow) {
++          copyStreamingLoad(shadow, mapPtr, layout.Size);
++          mapPtr = shadow;
++        }
++      }
++
++      pMappedResource->pData      = mapPtr;
+       pMappedResource->RowPitch   = layout.RowPitch;
+       pMappedResource->DepthPitch = layout.DepthPitch;
+     }
 diff --git a/src/d3d11/d3d11_device.cpp b/src/d3d11/d3d11_device.cpp
+index 5f43ea3..0e91fed 100644
 --- a/src/d3d11/d3d11_device.cpp
 +++ b/src/d3d11/d3d11_device.cpp
-@@ -26,5 +26,6 @@
+@@ -27,6 +27,7 @@
+ 
  #include "../wsi/wsi_window.h"
  
 +#include "../util/util_env.h"
  #include "../util/util_shared_res.h"
  
  namespace dxvk {
-@@ -225,12 +226,40 @@
-     
-     HRESULT hr = D3D11CommonTexture::NormalizeTextureProperties(&desc);
- 
-+    static const bool isAviUtl2
-+      = env::getExeName() == "aviutl2.exe";
-+
-+    const auto logAviUtl2TextureFailure = [&] (const char* stage) {
-+      if (!isAviUtl2)
-+        return;
-+
-+      Logger::warn(str::format(
-+        "AviUtl2 diagnostic: CreateTexture2D failed during ", stage,
-+        "\n  Width: ", desc.Width,
-+        "\n  Height: ", desc.Height,
-+        "\n  MipLevels: ", desc.MipLevels,
-+        "\n  ArraySize: ", desc.ArraySize,
-+        "\n  Format: ", static_cast<uint32_t>(desc.Format),
-+        "\n  SampleCount: ", desc.SampleDesc.Count,
-+        "\n  SampleQuality: ", desc.SampleDesc.Quality,
-+        "\n  Usage: ", static_cast<uint32_t>(desc.Usage),
-+        "\n  BindFlags: ", desc.BindFlags,
-+        "\n  CPUAccessFlags: ", desc.CPUAccessFlags,
-+        "\n  MiscFlags: ", desc.MiscFlags,
-+        "\n  TextureLayout: ", static_cast<uint32_t>(desc.TextureLayout),
-+        "\n  InitialData: ", pInitialData != nullptr));
-+    };
-+
-     if ((desc.MiscFlags & D3D11_RESOURCE_MISC_TILED)
--     && !m_deviceFeatures.GetTiledResourcesTier())
-+     && !m_deviceFeatures.GetTiledResourcesTier()) {
-+      logAviUtl2TextureFailure("tiled-resource validation");
-       return E_INVALIDARG;
-+    }
- 
--    if (FAILED(hr))
-+    if (FAILED(hr)) {
-+      logAviUtl2TextureFailure("property normalization");
-       return hr;
-+    }
-     
-     if (!ppTexture2D)
-       return S_FALSE;
-@@ -241,6 +270,7 @@
-       *ppTexture2D = texture.ref();
-       return S_OK;
-     } catch (const DxvkError& e) {
-+      logAviUtl2TextureFailure("resource creation");
-       Logger::err(e.message());
-       return E_INVALIDARG;
-     }
-@@ -1547,5 +1577,22 @@
+@@ -1547,7 +1548,29 @@ namespace dxvk {
    HRESULT STDMETHODCALLTYPE D3D11Device::CheckFormatSupport(
            DXGI_FORMAT Format,
            UINT*       pFormatSupport) {
@@ -70,8 +90,13 @@ diff --git a/src/d3d11/d3d11_device.cpp b/src/d3d11/d3d11_device.cpp
 +    static const bool isAviUtl2
 +      = env::getExeName() == "aviutl2.exe";
 +
-+    if (FAILED(result)
-+     && pFormatSupport != nullptr
++    // AviUtl2 queries this format at startup and aborts when the query
++    // fails. Whether the Vulkan mapping exists depends on the driver:
++    // NVIDIA reports no usable mapping, while Intel ANV exposes
++    // G8B8G8R8_422_UNORM. Report success with zero flags so startup
++    // proceeds on every GPU; the chroma order mismatch on the Intel path
++    // is corrected when the texture data is uploaded (d3d11_initializer).
++    if (pFormatSupport != nullptr
 +     && isAviUtl2
 +     && Format == DXGI_FORMAT_G8R8_G8B8_UNORM) {
 +      *pFormatSupport = 0;
@@ -83,3 +108,91 @@ diff --git a/src/d3d11/d3d11_device.cpp b/src/d3d11/d3d11_device.cpp
 +
 +    return result;
    }
+   
+   
+diff --git a/src/d3d11/d3d11_initializer.cpp b/src/d3d11/d3d11_initializer.cpp
+index 902b969..cfee879 100644
+--- a/src/d3d11/d3d11_initializer.cpp
++++ b/src/d3d11/d3d11_initializer.cpp
+@@ -4,6 +4,8 @@
+ #include "d3d11_device.h"
+ #include "d3d11_initializer.h"
+ 
++#include "../util/util_env.h"
++
+ namespace dxvk {
+ 
+   D3D11Initializer::D3D11Initializer(
+@@ -194,10 +196,27 @@ namespace dxvk {
+ 
+             m_transferCommands += 1;
+ 
+-            util::packImageData(stagingSlice.mapPtr(dataOffset),
++            void* dstData = stagingSlice.mapPtr(dataOffset);
++
++            util::packImageData(dstData,
+               pInitialData[index].pSysMem, pInitialData[index].SysMemPitch, pInitialData[index].SysMemSlicePitch,
+               0, 0, pTexture->GetVkImageType(), mipLevelExtent, 1, formatInfo, formatInfo->aspectMask);
+ 
++            // AviUtl2 uploads YUY2 data into DXGI_FORMAT_G8R8_G8B8_UNORM and
++            // expects the DXGI memory order (Y0 U Y1 V). Vulkan's
++            // G8B8G8R8_422_UNORM image layout stores the chroma bytes in the
++            // opposite order, so swap them before the upload.
++            if (desc->Format == DXGI_FORMAT_G8R8_G8B8_UNORM
++             && env::getExeName() == "aviutl2.exe") {
++              auto bytes = reinterpret_cast<uint8_t*>(dstData);
++
++              for (VkDeviceSize i = 0; i + 3 < mipSizePerLayer; i += 4) {
++                uint8_t tmp = bytes[i + 1];
++                bytes[i + 1] = bytes[i + 3];
++                bytes[i + 3] = tmp;
++              }
++            }
++
+             dataOffset += align(mipSizePerLayer, CACHE_LINE_SIZE);
+           }
+ 
+diff --git a/src/d3d11/d3d11_texture.h b/src/d3d11/d3d11_texture.h
+index 80bdc5a..ebee8e3 100644
+--- a/src/d3d11/d3d11_texture.h
++++ b/src/d3d11/d3d11_texture.h
+@@ -242,6 +242,30 @@ namespace dxvk {
+       }
+     }
+ 
++    /**
++     * \brief Allocates or reuses a cached CPU shadow buffer
++     *
++     * Reading large amounts of data from host-coherent (write-combined)
++     * memory is extremely slow with regular loads. Returning a cached
++     * shadow buffer that was filled with streaming loads avoids this.
++     * \param [in] Subresource Subresource index
++     * \param [in] Size Buffer size
++     * \returns Pointer to the shadow buffer
++     */
++    void* GetMappedShadow(UINT Subresource, VkDeviceSize Size) {
++      if (Subresource >= m_buffers.size())
++        return nullptr;
++
++      auto& entry = m_buffers[Subresource];
++
++      if (entry.shadowSize < Size) {
++        entry.shadow.reset(new uint8_t[Size]);
++        entry.shadowSize = Size;
++      }
++
++      return entry.shadow.get();
++    }
++
+     /**
+      * \brief The DXVK image
+      * \returns The DXVK image
+@@ -563,6 +587,8 @@ namespace dxvk {
+     struct MappedBuffer {
+       Rc<DxvkBuffer>              buffer;
+       Rc<DxvkResourceAllocation>  slice;
++      std::unique_ptr<uint8_t[]>  shadow;
++      VkDeviceSize                shadowSize = 0u;
+ 
+       std::vector<D3D11_COMMON_TEXTURE_REGION> dirtyRegions;
+     };
