@@ -92,24 +92,33 @@ function main
         31af7f983b2e345d11340b120ae3a39d88c9338a
     set -l baseline_geometry_blob \
         633919afa4fd73818522336f8c6e0d0fb7e77fda
+    set -l baseline_device_blob \
+        fe564c8b5502b310f976876e6a57b0f05834df00
 
     set -l source_dir "$work_dir/source"
     set -l build_dir "$work_dir/build"
     set -l log_dir "$work_dir/logs"
     set -l dwrite_provenance "$work_dir/PROVENANCE.txt"
     set -l geometry_file "$source_dir/dlls/d2d1/geometry.c"
+    set -l device_file "$source_dir/dlls/d2d1/device.c"
     set -l patch_file \
         "$repo_root/patches/wine/0003-implement-d2d-addarc.patch"
+    set -l text_clip_patch_file \
+        "$repo_root/patches/wine/0004-implement-d2d1-draw-text-clip.patch"
     set -l built_d2d1 \
         "$build_dir/dlls/d2d1/x86_64-windows/d2d1.dll"
     set -l marker \
         'AviUtl2 AddArc compatibility: converted arc to %u cubic Bezier segments.'
+    set -l text_clip_marker \
+        'ID2D1DeviceContext6_PushAxisAlignedClip(iface, &clip_rect, D2D1_ANTIALIAS_MODE_ALIASED);'
 
     for path in \
         "$source_dir" \
         "$build_dir" \
         "$geometry_file" \
+        "$device_file" \
         "$patch_file" \
+        "$text_clip_patch_file" \
         "$dwrite_provenance"
 
         test -e "$path"
@@ -165,6 +174,40 @@ function main
         return 1
     end
 
+    if not grep -Fq -- "$text_clip_marker" "$device_file"
+        set -l actual_device_blob (git hash-object -- "$device_file")
+        test "$actual_device_blob" = "$baseline_device_blob"
+        or begin
+            fail "unexpected Wine D2D1 device baseline blob: expected $baseline_device_blob, got $actual_device_blob"
+            return 1
+        end
+
+        patch \
+            --directory="$source_dir" \
+            --strip=1 \
+            --dry-run \
+            < "$text_clip_patch_file"
+        or begin
+            fail "D2D1 DrawTextLayout clip patch dry-run failed: $text_clip_patch_file"
+            return 1
+        end
+
+        patch \
+            --directory="$source_dir" \
+            --strip=1 \
+            < "$text_clip_patch_file"
+        or begin
+            fail "D2D1 DrawTextLayout clip patch application failed: $text_clip_patch_file"
+            return 1
+        end
+    end
+
+    test ! -e "$device_file.rej"
+    or begin
+        fail "D2D1 DrawTextLayout clip patch reject exists: $device_file.rej"
+        return 1
+    end
+
     for source_marker in \
         d2d_arc_evaluate \
         "$marker"
@@ -176,9 +219,17 @@ function main
         end
     end
 
+    grep -Fq -- "$text_clip_marker" "$device_file"
+    or begin
+        fail "patched D2D1 DrawTextLayout clip marker is missing: $device_file"
+        return 1
+    end
+
     rm -f -- \
         "$build_dir/dlls/d2d1/geometry.o" \
+        "$build_dir/dlls/d2d1/device.o" \
         "$build_dir/dlls/d2d1/x86_64-windows/geometry.o" \
+        "$build_dir/dlls/d2d1/x86_64-windows/device.o" \
         "$built_d2d1"
     or return 1
 
@@ -220,6 +271,8 @@ function main
     end
 
     set -l patch_sha (sha256sum -- "$patch_file" | string split ' ')[1]
+    set -l text_clip_patch_sha \
+        (sha256sum -- "$text_clip_patch_file" | string split ' ')[1]
     set -l d2d1_sha (sha256sum -- "$built_d2d1" | string split ' ')[1]
     set -l repo_commit unknown
 
@@ -231,8 +284,10 @@ function main
     printf '%s\n' \
         "WINE_COMMIT=$expected_wine_commit" \
         "BASELINE_GEOMETRY_BLOB=$baseline_geometry_blob" \
+        "BASELINE_DEVICE_BLOB=$baseline_device_blob" \
         "REPOSITORY_COMMIT=$repo_commit" \
         "D2D1_PATCH_SHA256=$patch_sha" \
+        "D2D1_TEXT_CLIP_PATCH_SHA256=$text_clip_patch_sha" \
         "D2D1_SHA256=$d2d1_sha" \
         "D2D1_PATH=$built_d2d1" \
         > "$work_dir/D2D1-PROVENANCE.txt"

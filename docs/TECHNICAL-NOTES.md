@@ -65,6 +65,35 @@ Wine が `E_NOTIMPL` を返すと、AviUtl2 は処理を継続できなかった
 patches/wine/0001-implement-dwrite-hit-testing.patch
 ```
 
+## Wine d2d1: DrawTextLayout CLIP
+
+AviUtl2 のタイムラインは、オブジェクト名などのラベルを `ID2D1RenderTarget::DrawTextLayout()` で描画する。このとき `D2D1_DRAW_TEXT_OPTIONS_CLIP` (0x2) が指定されるが、Wine の d2d1 はこの option を無視していた。
+
+```text
+fixme:d2d1:Ignoring options 0x2.
+```
+
+その結果、レイアウト幅を超えるラベルがオブジェクトの矩形外まで描画されていた。Windows では CLIP option により layout metrics の範囲で切り取られる。
+
+実装では、`IDWriteTextLayout::GetMetrics()` の `layoutWidth` / `layoutHeight` と描画 origin から clip 矩形を作り、`PushAxisAlignedClip()` / `PopAxisAlignedClip()` で glyph 描画を囲む。既存の scissor clip stack を利用するため、追加の GPU state は不要。
+
+パッチ:
+
+```text
+patches/wine/0004-implement-d2d1-draw-text-clip.patch
+```
+
+## プレビュー再生の停止遅延
+
+`aviutl2.ini` の `[Player] BufferTime` は、プレビュー再生時の audio buffer 長 (ms) である。500 ms では、停止操作の後も buffer の drain を待つため、音声が約1秒継続し、プレビューも同期して進み続けた。UI thread 自体は futex / syscall 待ちで、描画負荷ではなかった。
+
+`BufferTime=100` にすると、停止操作から 20 ms 以内に音声が停止し、プレビューも即座に停止する。100 ms での音声欠落 (20 ms 以上の gap) は確認していない。
+
+```ini
+[Player]
+BufferTime=100
+```
+
 ## IME の切り分け
 
 比較した経路:

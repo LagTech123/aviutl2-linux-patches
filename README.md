@@ -59,6 +59,27 @@ AviUtl2のtext編集に必要な次のhit-test処理を実装・安定化して�
 
 DWrite artifactの再利用時は、Wine commit、baseline blob、各patchのSHA-256、DLLのSHA-256、`PROVENANCE.txt`を照合します。古い中間buildを最新artifactとして再利用しません。
 
+### Wine d2d1
+
+AviUtl2のタイムラインは、オブジェクト名などのラベルを`ID2D1RenderTarget::DrawTextLayout()`と`D2D1_DRAW_TEXT_OPTIONS_CLIP`で描画します。Wineのd2d1はこのCLIP optionを無視していたため、長いラベルがオブジェクトの矩形外へはみ出していました。
+
+`DrawTextLayout()`でlayout metricsからclip矩形を計算し、`PushAxisAlignedClip()` / `PopAxisAlignedClip()`で描画を矩形内に制限します。
+
+パッチ:
+
+```text
+patches/wine/0004-implement-d2d1-draw-text-clip.patch
+```
+
+### プレビュー再生の停止遅延
+
+`aviutl2.ini`の`[Player] BufferTime`が500 (ms) の場合、停止操作の後もaudio bufferのdrainを待つため、音声とプレビューが約1秒継続します。100 (ms) にすると停止が即時になります。100 msでの音声欠落は確認していません。
+
+```ini
+[Player]
+BufferTime=100
+```
+
 ### L-SMASH Works / NVDEC
 
 L-SMASH Works r1284を再現buildし、FFmpegのhardware frameを出力前にCPU側frameへ転送します。

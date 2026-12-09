@@ -1,0 +1,51 @@
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -1329,6 +1329,9 @@
+ {
+     struct d2d_device_context *render_target = impl_from_ID2D1DeviceContext(iface);
+     struct d2d_draw_text_layout_ctx ctx;
++    DWRITE_TEXT_METRICS metrics;
++    D2D1_RECT_F clip_rect;
++    BOOL clip;
+     HRESULT hr;
+ 
+     TRACE("iface %p, origin %s, layout %p, brush %p, options %#x.\n",
+@@ -1337,9 +1340,28 @@
+     ctx.brush = brush;
+     ctx.options = options;
+ 
++    clip = (options & D2D1_DRAW_TEXT_OPTIONS_CLIP)
++        && SUCCEEDED(IDWriteTextLayout_GetMetrics(layout, &metrics));
++
++    if (clip)
++    {
++        clip_rect.left = origin.x;
++        clip_rect.top = origin.y;
++        clip_rect.right = origin.x + metrics.layoutWidth;
++        clip_rect.bottom = origin.y + metrics.layoutHeight;
++
++        if (clip_rect.right <= clip_rect.left || clip_rect.bottom <= clip_rect.top)
++            return;
++
++        ID2D1DeviceContext6_PushAxisAlignedClip(iface, &clip_rect, D2D1_ANTIALIAS_MODE_ALIASED);
++    }
++
+     if (FAILED(hr = IDWriteTextLayout_Draw(layout,
+             &ctx, &render_target->IDWriteTextRenderer_iface, origin.x, origin.y)))
+         FIXME("Failed to draw text layout, hr %#lx.\n", hr);
++
++    if (clip)
++        ID2D1DeviceContext6_PopAxisAlignedClip(iface);
+ }
+ 
+ static D2D1_ANTIALIAS_MODE d2d_device_context_set_aa_mode_from_text_aa_mode(struct d2d_device_context *rt)
+@@ -3275,7 +3297,8 @@
+             iface, ctx, baseline_origin_x, baseline_origin_y,
+             measuring_mode, glyph_run, glyph_run_desc, effect);
+ 
+-    if (context->options & ~(D2D1_DRAW_TEXT_OPTIONS_NO_SNAP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT))
++    if (context->options & ~(D2D1_DRAW_TEXT_OPTIONS_NO_SNAP | D2D1_DRAW_TEXT_OPTIONS_CLIP
++            | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT))
+         FIXME("Ignoring options %#x.\n", context->options);
+ 
+     brush = d2d_draw_get_text_brush(context, effect);
