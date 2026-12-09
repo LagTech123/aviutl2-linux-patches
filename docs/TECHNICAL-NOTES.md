@@ -85,14 +85,11 @@ patches/wine/0004-implement-d2d1-draw-text-clip.patch
 
 ## プレビュー再生の停止遅延
 
-`aviutl2.ini` の `[Player] BufferTime` は、プレビュー再生時の audio buffer 長 (ms) である。500 ms では、停止操作の後も buffer の drain を待つため、音声が約1秒継続し、プレビューも同期して進み続けた。UI thread 自体は futex / syscall 待ちで、描画負荷ではなかった。
+プレビュー再生中の停止操作は、`BufferTime` ではなく再生ループの入力処理周期に律速される。実測では、停止要求 (`PostMessage WM_KEYDOWN VK_SPACE`) から音声停止まで約0.6〜0.9秒かかり、映像オブジェクトの有無で差はなかった。`[Player] BufferTime` を 100 / 500 / 1500 に変えても、PipeWire stream の buffer 属性 (`pulse.attr.tlength` など) と停止遅延は変化しなかった。以前の「BufferTime=100 で 20 ms 停止」という測定は再現できず、誤測定だった。
 
-`BufferTime=100` にすると、停止操作から 20 ms 以内に音声が停止し、プレビューも即座に停止する。100 ms での音声欠落 (20 ms 以上の gap) は確認していない。
+再生中は AviUtl2 がマウス入力を処理しない (メニュー・タイムライン・プレビューのクリックはいずれも無効)。キーボードも、押下し続けた場合にのみ約0.6秒周期で拾われる。停止操作が処理された場合は即座に停止するため、遅延は「入力が再生ループに拾われるまでの待ち」である。
 
-```ini
-[Player]
-BufferTime=100
-```
+回避策は現状なし。`BufferTime` は既定値の 500 のままにする。
 
 ## IME の切り分け
 
