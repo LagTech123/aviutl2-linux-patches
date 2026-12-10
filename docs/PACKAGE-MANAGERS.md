@@ -56,6 +56,7 @@ cmake
 meson
 ninja
 nasm
+glslang
 mingw-w64-binutils
 mingw-w64-crt
 mingw-w64-gcc
@@ -86,6 +87,7 @@ vulkan-tools
 build-essential
 meson
 ninja-build
+glslang-tools
 binutils-mingw-w64-x86-64
 gcc-mingw-w64-x86-64
 g++-mingw-w64-x86-64
@@ -112,13 +114,37 @@ vulkan-tools
 meson
 ninja-build
 pkgconf-pkg-config
+glslang
 mingw64-binutils
 mingw64-gcc
 mingw64-gcc-c++
 mingw64-headers
 mingw64-crt
 mingw64-winpthreads-static
+libX11-devel
+libXext-devel
+libXrender-devel
+libXrandr-devel
+libXinerama-devel
+libXi-devel
+libXxf86vm-devel
+libXfixes-devel
+libXcursor-devel
+libXdamage-devel
+libxshmfence-devel
+libxkbcommon-devel
+mesa-libGL-devel
+freetype-devel
+fontconfig-devel
+libuuid-devel
+ncurses-devel
+libjpeg-turbo-devel
+pulseaudio-libs-devel
 ```
+
+Wineの`configure`は64-bit Xlib開発ファイルを必須とする。
+`libX11-devel`などが無い場合、`checking for X... no`となり、
+`X 64-bit development files not found`でDWrite clean buildが停止する。
 
 NVIDIA proprietary driverをRPM Fusionなどから導入する処理は行わない。
 

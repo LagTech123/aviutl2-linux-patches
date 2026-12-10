@@ -67,6 +67,7 @@ function install_pacman_dependencies
         ninja \
         nasm \
         pkgconf \
+        glslang \
         mingw-w64-binutils \
         mingw-w64-crt \
         mingw-w64-gcc \
@@ -136,6 +137,7 @@ function install_apt_dependencies
         ninja-build \
         nasm \
         pkg-config \
+        glslang-tools \
         binutils-mingw-w64-x86-64 \
         gcc-mingw-w64-x86-64 \
         g++-mingw-w64-x86-64 \
@@ -183,13 +185,33 @@ function install_dnf_dependencies --argument-names dnf_command
         ninja-build \
         nasm \
         pkgconf-pkg-config \
+        glslang \
         mingw64-binutils \
         mingw64-gcc \
         mingw64-gcc-c++ \
         mingw64-headers \
         mingw64-crt \
-        mingw64-winpthreads-static
-    or die 'dnf dependency installation failed; confirm that the repositories containing Fcitx5, Vulkan i686, and MinGW-w64 are enabled'
+        mingw64-winpthreads-static \
+        libX11-devel \
+        libXext-devel \
+        libXrender-devel \
+        libXrandr-devel \
+        libXinerama-devel \
+        libXi-devel \
+        libXxf86vm-devel \
+        libXfixes-devel \
+        libXcursor-devel \
+        libXdamage-devel \
+        libxshmfence-devel \
+        libxkbcommon-devel \
+        mesa-libGL-devel \
+        freetype-devel \
+        fontconfig-devel \
+        libuuid-devel \
+        ncurses-devel \
+        libjpeg-turbo-devel \
+        pulseaudio-libs-devel
+    or die 'dnf dependency installation failed; confirm that the repositories containing Fcitx5, Vulkan i686, X11 development files, and MinGW-w64 are enabled'
 
     warn 'Fedora: NVIDIA driver packages are not changed automatically.'
     warn 'The existing driver must provide working 64-bit and 32-bit NVIDIA/Vulkan userspace libraries.'
