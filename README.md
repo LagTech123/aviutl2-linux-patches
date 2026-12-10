@@ -229,6 +229,15 @@ scripts/manage-aviutl2-catalog-lutris.sh
 scripts/install-l-smash-works-nvdec.fish
 ```
 
+## AI disclosure
+
+This project was created with the assistance of AI coding tools. The
+compatibility patches, scripts, and documentation were largely written and
+iterated on by AI agents, and the fixes were exercised in a live AviUtl2
+environment with the results confirmed by the maintainer. The verification
+claims in this repository refer to that hands-on testing. Use at your own
+risk.
+
 ## License
 
 The scripts, patches, and documentation in this repository are under the [`MIT License`](LICENSE).
