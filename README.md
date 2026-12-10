@@ -1,91 +1,104 @@
 # AviUtl2 Linux Patches
 
-AviUtl2 2.1.3をx86_64 Linux上で動かすための互換パッチ、build script、診断手順、対話式setupを収録しています。
+Compatibility patches, build scripts, diagnostics, and an interactive setup for running AviUtl2 2.1.3 on x86_64 Linux.
 
-主な構成は次のとおりです。
+Main stack:
 
 ```text
 AviUtl2 2.1.3
   + GE-Proton 11-1 / wine-staging 11.0
   + patched DXVK 2.7.1
   + patched Wine DirectWrite
+  + user32 MsgWait hook (stop-latency fix)
   + custom L-SMASH Works r1284
   + Fcitx5 / Mozc
-  + 公式AviUtl2 Catalog
+  + official AviUtl2 Catalog
 ```
 
-AviUtl2本体や第三者製プラグインは再配布しません。setup時に公式配布物を取得し、必要な互換レイヤーをローカルでbuild・配置します。
+AviUtl2 itself and third-party plugins are never redistributed. The setup fetches the official distribution and builds/deploys the required compatibility layers locally.
 
-## 現在の動作状況
+## Current status
 
-CachyOS、NVIDIA GPU、GE-Proton 11-1の環境で次を実機確認しています。
+Verified on real hardware with CachyOS, an NVIDIA GPU, and GE-Proton 11-1:
 
-- AviUtl2 2.1.3の起動
-- DXVKの`DXGI_FORMAT_G8R8_G8B8_UNORM`（format 69）問い合わせ回避
-- 日本語UIの表示
-- Fcitx5 / Mozcによる日本語入力、変換、確定
-- 同じtext objectへの再進入
-- 2回目の編集状態での複数回のcaret移動
-- 2回目の日本語入力、変換、確定
-- 「プラグインを信頼する」操作後の継続動作
-- L-SMASH WorksによるAV1入力、再生、シーク
-- NVIDIA NVDECとhardware frame transfer
-- 公式AviUtl2 Catalogの起動とプラグイン導入
-- 固定wrapperを使ったLutris Linux Runnerからの起動
+- AviUtl2 2.1.3 launches
+- DXVK `DXVK_FORMAT_G8R8_G8B8_UNORM` (format 69) query is avoided
+- Japanese UI renders correctly
+- Japanese input, conversion, and confirmation via Fcitx5 / Mozc
+- Re-entry into the same text object
+- Multiple caret movements in a second editing session
+- A second round of Japanese input, conversion, and confirmation
+- Continued operation after "Trust this plugin"
+- AV1 input, playback, and seeking via L-SMASH Works
+- NVIDIA NVDEC and hardware frame transfer
+- Launching the official AviUtl2 Catalog and installing plugins
+- Launch from the Lutris Linux Runner via a fixed wrapper
+- Preview playback stops instantly on space, and mouse clicks work during playback (user32 MsgWait hook)
 
-診断合格時は、使用したpatched DWriteと診断ログのSHA-256を含む`GUI-VERIFIED` markerを生成します。初回入力だけでは合格せず、同じtext objectの2回目再編集まで確認します。
+When diagnostics pass, a `GUI-VERIFIED` marker is generated that includes the SHA-256 of the patched DWrite used and of the diagnostic log. First-time input alone does not pass; verification continues through re-editing the same text object a second time.
 
-## 重要な修正
+## Key fixes
 
 ### DXVK
 
-AviUtl2がformat 69を照会し、対応するVulkan formatが`VK_FORMAT_UNDEFINED`となる場合の起動失敗を回避します。
+Avoids the launch failure that occurs when AviUtl2 queries format 69 and the corresponding Vulkan format is `VK_FORMAT_UNDEFINED`.
 
-パッチは次の条件へ限定しています。
+The patch is limited to all of the following conditions:
 
-- 実行ファイルが`aviutl2.exe`
-- 問い合わせ対象がformat 69
-- Vulkan mappingが`VK_FORMAT_UNDEFINED`
+- The executable is `aviutl2.exe`
+- The queried format is 69
+- The Vulkan mapping is `VK_FORMAT_UNDEFINED`
 
 ### Wine DirectWrite
 
-AviUtl2のtext編集に必要な次のhit-test処理を実装・安定化しています。
+Implements and stabilizes the hit-testing needed for AviUtl2 text editing:
 
 - `IDWriteTextLayout::HitTestPoint()`
 - `IDWriteTextLayout::HitTestTextPosition()`
 - `IDWriteTextLayout::HitTestTextRange()`
 
-文字位置に対応するeffective runやclusterが存在しない場合は、最寄りrunを使ったsynthetic caretへfallbackします。これにより、初回入力後に同じtext objectへ再進入してcaret位置を選択した際の`HRESULT 0x80004005`を回避します。
+When no effective run or cluster exists for a character position, it falls back to a synthetic caret using the nearest run. This avoids the `HRESULT 0x80004005` that occurred when re-entering the same text object after the first input and selecting a caret position.
 
-DWrite artifactの再利用時は、Wine commit、baseline blob、各patchのSHA-256、DLLのSHA-256、`PROVENANCE.txt`を照合します。古い中間buildを最新artifactとして再利用しません。
+When reusing DWrite artifacts, the Wine commit, baseline blob, per-patch SHA-256, DLL SHA-256, and `PROVENANCE.txt` are all verified. Stale intermediate builds are never reused as current artifacts.
 
 ### Wine d2d1
 
-AviUtl2のタイムラインは、オブジェクト名などのラベルを`ID2D1RenderTarget::DrawTextLayout()`と`D2D1_DRAW_TEXT_OPTIONS_CLIP`で描画します。Wineのd2d1はこのCLIP optionを無視していたため、長いラベルがオブジェクトの矩形外へはみ出していました。
+AviUtl2's timeline draws labels such as object names with `ID2D1RenderTarget::DrawTextLayout()` and `D2D1_DRAW_TEXT_OPTIONS_CLIP`. Wine's d2d1 ignored this CLIP option, so long labels overflowed the object rectangle.
 
-`DrawTextLayout()`でlayout metricsからclip矩形を計算し、`PushAxisAlignedClip()` / `PopAxisAlignedClip()`で描画を矩形内に制限します。
+`DrawTextLayout()` now computes a clip rectangle from the layout metrics and restricts drawing with `PushAxisAlignedClip()` / `PopAxisAlignedClip()`.
 
-パッチ:
+Patch:
 
 ```text
 patches/wine/0004-implement-d2d1-draw-text-clip.patch
 ```
 
-### プレビュー再生の停止遅延
+### Preview playback stop latency (fixed)
 
-再生中の停止は、`BufferTime`ではなく再生ループの入力処理周期に律速されます (実測 約0.6〜0.9秒)。`BufferTime`を100 / 500 / 1500に変えても停止遅延とPipeWire buffer属性は変化しませんでした。再生中はマウス入力が処理されず、キーボードも押し続けた場合のみ拾われます。停止操作が処理された時点では即座に停止するため、遅延は入力待ちです。`BufferTime`は既定値の500のままにしてください。
+Stopping preview playback used to take 0.6-0.9 s, and mouse clicks did nothing while playing. The cause was not `BufferTime` or the audio backend: AviUtl2's playback loop waits with `MsgWaitForMultipleObjects()` on `[frame-event ..., message-queue]` and only pumps messages when the queue (the last handle) wins the wait. Wine returns the lowest-numbered signalled handle on ties, and the frame event is essentially always signalled, so input stayed unpumped and `WM_SETCURSOR` was never re-evaluated (the stuck busy cursor).
+
+The fix is a binary hook inside GE-Proton's `user32.dll`: the `MsgWaitForMultipleObjects` export is redirected to a code cave that reproduces the original call and reports the queue as signalled when input is pending - only inside `aviutl2.exe`. Stop and click handling are now immediate; `BufferTime` remains at its default of 500.
+
+Apply or revert it with:
+
+```bash
+python3 scripts/patch-user32-msgwait.py           # apply (backs up to user32.dll.stock)
+python3 scripts/patch-user32-msgwait.py --revert  # restore the stock DLL
+```
+
+Details: [`docs/TECHNICAL-NOTES.md`](docs/TECHNICAL-NOTES.md).
 
 ### L-SMASH Works / NVDEC
 
-L-SMASH Works r1284を再現buildし、FFmpegのhardware frameを出力前にCPU側frameへ転送します。
+L-SMASH Works r1284 is rebuilt so FFmpeg hardware frames are transferred to CPU-side frames before output:
 
 ```c
 av_hwframe_transfer_data()
 ```
 
-custom artifactはCatalogの一括更新で上書きされないよう、対象packageの更新停止と配置後の`cmp`検証を行います。
+Custom artifacts are protected from being overwritten by bulk Catalog updates by stopping updates of the target package and verifying with `cmp` after deployment.
 
-## 最短セットアップ
+## Quick setup
 
 ```bash
 git clone https://github.com/AlexanderGG-0520/aviutl2-linux-patches.git
@@ -93,47 +106,53 @@ cd aviutl2-linux-patches
 fish scripts/setup-aviutl2-interactive.fish --mode full
 ```
 
-対話式setupは次を順に処理します。
+The interactive setup processes the following in order:
 
-1. 依存関係の導入とcommand preflight
-2. stock GE-Protonの取得
-3. patched DWriteのclean build
-4. AviUtl2専用runnerの作成
-5. patched DXVKのbuild
-6. font、NVIDIA wrapper、L-SMASH Worksの準備
-7. Wine prefixの構築とpayload配置
-8. registry、DLL override、IME設定
-9. 診断起動
-10. GUI、text再編集、Mozcの手動確認
+1. Install dependencies and run command preflight
+2. Fetch stock GE-Proton
+3. Clean build of patched DWrite
+4. Create the AviUtl2-specific runner
+5. Build patched DXVK
+6. Prepare fonts, NVIDIA wrappers, and L-SMASH Works
+7. Build the Wine prefix and deploy payloads
+8. Registry, DLL overrides, and IME settings
+9. Diagnostic launch
+10. Manual verification of the GUI, text re-editing, and Mozc
 
-stockの`GE-Proton11-1`は直接変更せず、AviUtl2専用runnerを別directoryへ作成します。置換対象はPE版の、
+Stock `GE-Proton11-1` is never modified directly; a separate AviUtl2-specific runner directory is created instead. The only replacement target is the PE file
 
 ```text
 files/lib/wine/x86_64-windows/dwrite.dll
 ```
 
-だけです。`dwrite.so`は置換しません。
+plus the binary hook applied to
 
-## 実行mode
+```text
+files/lib/wine/x86_64-windows/user32.dll
+```
 
-| mode | 内容 |
+by `scripts/patch-user32-msgwait.py`. `dwrite.so` is never replaced.
+
+## Run modes
+
+| mode | contents |
 | --- | --- |
-| `full` | artifact build、prefix配置、診断起動 |
-| `artifacts` | DWrite、DXVK、L-SMASH Worksなどのartifact作成 |
-| `deploy` | 作成済みartifactをprefixへ配置 |
-| `validate` | 現在のruntime、artifact、設定を検証 |
-| `diagnose` | Section 13相当のログ付き診断起動 |
-| `launch` | 検証済み環境を通常起動 |
-| `catalog` | 公式AviUtl2 CatalogとLutrisの固定wrapperを設定 |
+| `full` | artifact build, prefix deployment, diagnostic launch |
+| `artifacts` | create artifacts such as DWrite, DXVK, and L-SMASH Works |
+| `deploy` | deploy existing artifacts into the prefix |
+| `validate` | verify the current runtime, artifacts, and configuration |
+| `diagnose` | diagnostic launch with logs (equivalent to Section 13) |
+| `launch` | normal launch of the verified environment |
+| `catalog` | configure the official AviUtl2 Catalog and the fixed Lutris wrapper |
 
-例:
+Examples:
 
 ```fish
 fish scripts/setup-aviutl2-interactive.fish --mode diagnose
 fish scripts/setup-aviutl2-interactive.fish --mode catalog
 ```
 
-依存関係を手動導入済みの場合:
+If dependencies are already installed manually:
 
 ```fish
 fish scripts/setup-aviutl2-interactive.fish \
@@ -141,76 +160,77 @@ fish scripts/setup-aviutl2-interactive.fish \
     --skip-dependencies
 ```
 
-## 対応package manager
+## Supported package managers
 
-| distribution family | manager | 状態 |
+| distribution family | manager | status |
 | --- | --- | --- |
-| CachyOS / Arch Linux | `pacman` | 実機検証済み |
-| Debian / Ubuntu | `apt-get` | package mapping実装済み、実機完走待ち |
-| Fedora | `dnf` / `dnf5` | package mapping実装済み、実機完走待ち |
+| CachyOS / Arch Linux | `pacman` | verified on real hardware |
+| Debian / Ubuntu | `apt-get` | package mapping implemented, awaiting full real-hardware run |
+| Fedora | `dnf` / `dnf5` | package mapping implemented, awaiting full real-hardware run |
 
-NVIDIA driver本体やdistribution固有repositoryは自動変更しません。Arch以外では、既存driverが必要な64-bit / 32-bit Vulkan userspace libraryを提供していることを前提とします。
+NVIDIA drivers and distribution-specific repositories are never modified automatically. Outside Arch, it is assumed that an existing driver provides the required 64-bit / 32-bit Vulkan userspace libraries.
 
-詳細は[`docs/PACKAGE-MANAGERS.md`](docs/PACKAGE-MANAGERS.md)を参照してください。
+See [`docs/PACKAGE-MANAGERS.md`](docs/PACKAGE-MANAGERS.md) for details.
 
-## 公式AviUtl2 CatalogとLutris
+## Official AviUtl2 Catalog and Lutris
 
-このprojectはCatalogをLinux向けに再実装せず、公式Windows版AviUtl2 Catalogを検証済みWine環境で動かします。
+This project does not re-implement the Catalog for Linux; it runs the official Windows AviUtl2 Catalog inside the verified Wine environment.
 
 ```text
 Lutris Linux Runner
-  -> 固定ローカルwrapper
-    -> 検証済みprefix
-    -> patched GE-Proton
-    -> custom DXVK設定
+  -> fixed local wrapper
+    -> verified prefix
+      -> patched GE-Proton
+        -> custom DXVK settings
 ```
 
-LutrisにはWine runnerや新規prefixの作成を任せません。AviUtl2とCatalogのwrapper単体起動、Catalog GUI確認、URL handler再登録が成功した後だけLutris登録へ進みます。
+Lutris is never trusted to create Wine runners or new prefixes. Registration with Lutris only proceeds after standalone wrapper launches of AviUtl2 and the Catalog, Catalog GUI verification, and URL handler re-registration all succeed.
 
 ```fish
 fish scripts/setup-aviutl2-interactive.fish --mode catalog
 ```
 
-詳細は[`docs/LUTRIS-CATALOG.md`](docs/LUTRIS-CATALOG.md)を参照してください。
+See [`docs/LUTRIS-CATALOG.md`](docs/LUTRIS-CATALOG.md) for details.
 
-## 検証範囲と注意
+## Verification scope and caveats
 
-現在の主な実機確認対象はCachyOSとNVIDIA GPUです。次は未検証または限定的です。
+The main real-hardware verification target is CachyOS with an NVIDIA GPU. The following are unverified or only partially verified:
 
-- AMD GPU
-- Intel GPU
-- GE-Proton 11-1以外
-- DXVK 2.7.1以外
-- Debian / Ubuntu / Fedoraでのfull setup完走
-- すべてのcodec、pixel format、IME、desktop environment
+- AMD GPUs
+- Intel GPUs
+- GE-Proton versions other than 11-1
+- DXVK versions other than 2.7.1
+- Full setup runs on Debian / Ubuntu / Fedora
+- All codecs, pixel formats, IMEs, and desktop environments
 
-「元環境で動いたこと」と「すべての環境で再現できること」は区別しています。失敗を成功扱いせず、artifact、runtime、診断ログ、GUI確認を段階的にgateします。
+"Worked in the original environment" and "reproducible in every environment" are treated as separate claims. Failures are never counted as successes; artifacts, runtimes, diagnostic logs, and GUI verification are gated step by step.
 
 ## Documentation
 
-| 文書 | 内容 |
+| document | contents |
 | --- | --- |
-| [`docs/INSTALLATION.md`](docs/INSTALLATION.md) | 現行の構築・配置・診断手順の正本 |
-| [`docs/PACKAGE-MANAGERS.md`](docs/PACKAGE-MANAGERS.md) | package manager別の依存関係 |
-| [`docs/DWRITE-CLEAN-BUILD.md`](docs/DWRITE-CLEAN-BUILD.md) | patched DWriteのclean build |
-| [`docs/LUTRIS-CATALOG.md`](docs/LUTRIS-CATALOG.md) | 公式CatalogとLutris固定wrapper |
-| [`docs/REPRODUCTION.md`](docs/REPRODUCTION.md) | 再現手順と停止条件 |
-| [`docs/STATUS.md`](docs/STATUS.md) | 環境別の進捗記録 |
-| [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) | 実際に発生した問題の切り分け |
-| [`docs/TECHNICAL-NOTES.md`](docs/TECHNICAL-NOTES.md) | DXVK、DWrite、L-SMASH Worksの技術説明 |
+| [`docs/INSTALLATION.md`](docs/INSTALLATION.md) | authoritative build, deployment, and diagnostic procedures |
+| [`docs/PACKAGE-MANAGERS.md`](docs/PACKAGE-MANAGERS.md) | dependencies per package manager |
+| [`docs/DWRITE-CLEAN-BUILD.md`](docs/DWRITE-CLEAN-BUILD.md) | clean build of patched DWrite |
+| [`docs/LUTRIS-CATALOG.md`](docs/LUTRIS-CATALOG.md) | official Catalog and fixed Lutris wrapper |
+| [`docs/REPRODUCTION.md`](docs/REPRODUCTION.md) | reproduction procedures and stop conditions |
+| [`docs/STATUS.md`](docs/STATUS.md) | progress records per environment |
+| [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) | triage of problems that actually occurred |
+| [`docs/TECHNICAL-NOTES.md`](docs/TECHNICAL-NOTES.md) | technical notes on DXVK, DWrite, d2d1, the user32 stop-latency hook, and L-SMASH Works |
 
-主要な正本script:
+Principal scripts:
 
 ```text
 scripts/setup-aviutl2-interactive.fish
 scripts/build-dwrite-clean.fish
 scripts/launch-aviutl2.fish
+scripts/patch-user32-msgwait.py
 scripts/manage-aviutl2-catalog-lutris.sh
 scripts/install-l-smash-works-nvdec.fish
 ```
 
 ## License
 
-このrepositoryのscript、patch、documentationは[`MIT License`](LICENSE)です。
+The scripts, patches, and documentation in this repository are under the [`MIT License`](LICENSE).
 
-AviUtl2本体、GE-Proton、Wine、DXVK、L-SMASH Works、AviUtl2 Catalog、各pluginの権利とlicenseは、それぞれの作者・projectに帰属します。
+AviUtl2 itself, GE-Proton, Wine, DXVK, L-SMASH Works, the AviUtl2 Catalog, and all plugins remain the property of their respective authors and projects.
