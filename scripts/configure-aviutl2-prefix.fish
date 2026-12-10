@@ -118,6 +118,9 @@ set -l reg_overrides \
 set -l reg_x11 \
     'HKEY_CURRENT_USER\Software\Wine\AppDefaults\aviutl2.exe\X11 Driver'
 
+set -l reg_metrics \
+    'HKEY_CURRENT_USER\Control Panel\Desktop\WindowMetrics'
+
 env \
     WINEPREFIX="$prefix" \
     LD_LIBRARY_PATH="$ge_libs" \
@@ -232,6 +235,21 @@ run_wine \
     wineboot -u
 or die "wineboot update failed"
 
+# GE-Proton's generated prefix can carry invalid WindowMetrics values
+# (observed: CaptionHeight/SmCaptionHeight = 5434110, MenuHeight = 10868030).
+# AviUtl2 reads these metrics when placing and sizing its windows; bogus
+# values collapse the main window to a title bar and leave dialogs blank.
+# Normalize them after wineboot so a prefix update cannot restore them.
+for metric in CaptionHeight SmCaptionHeight MenuHeight
+    run_wine \
+        reg add "$reg_metrics" \
+        /v "$metric" \
+        /t REG_SZ \
+        /d 18 \
+        /f
+    or die "failed to normalize window metric: $metric"
+end
+
 env \
     WINEPREFIX="$prefix" \
     LD_LIBRARY_PATH="$ge_libs" \
@@ -264,5 +282,10 @@ run_wine \
     reg query "$reg_x11" \
     /v InputStyle
 or die "InputStyle verification failed"
+
+run_wine \
+    reg query "$reg_metrics" \
+    /v CaptionHeight
+or die "CaptionHeight verification failed"
 
 echo "AviUtl2 prefix registry configuration completed: $prefix"
