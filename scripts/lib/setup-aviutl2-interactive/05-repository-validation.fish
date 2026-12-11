@@ -12,6 +12,9 @@ function validate_installation_repository
         "$REPO/config/lsmash.ini" \
         "$REPO/scripts/build-dwrite-clean.fish" \
         "$REPO/scripts/install-dwrite.fish" \
+        "$REPO/scripts/install-user32-msgwait.fish" \
+        "$REPO/scripts/patch-user32-msgwait.py" \
+        "$REPO/scripts/user32-msgwait-cave.S" \
         "$REPO/scripts/build-dxvk-aviutl2.sh" \
         "$REPO/scripts/prepare-aviutl2-fonts.py" \
         "$REPO/scripts/prepare-nvidia-libs.fish" \
@@ -28,6 +31,7 @@ function validate_installation_repository
     for script in \
         "$REPO/scripts/build-dwrite-clean.fish" \
         "$REPO/scripts/install-dwrite.fish" \
+        "$REPO/scripts/install-user32-msgwait.fish" \
         "$REPO/scripts/prepare-nvidia-libs.fish" \
         "$REPO/scripts/build-l-smash-works-nvdec.fish" \
         "$REPO/scripts/preflight-aviutl2-installation.fish" \
@@ -48,13 +52,18 @@ function validate_installation_repository
     bash -n "$REPO/scripts/build-dxvk-aviutl2.sh"
     or die 'DXVK builder Bash syntax validation failed'
 
-    python3 -c '
+    for py_script in \
+        "$REPO/scripts/prepare-aviutl2-fonts.py" \
+        "$REPO/scripts/patch-user32-msgwait.py"
+
+        python3 -c '
 from pathlib import Path
 import sys
 path = Path(sys.argv[1])
 compile(path.read_text(encoding="utf-8"), str(path), "exec")
-' "$REPO/scripts/prepare-aviutl2-fonts.py"
-    or die 'font preparation script syntax validation failed'
+' "$py_script"
+        or die "Python syntax validation failed: $py_script"
+    end
 
     success 'INSTALLATION.md repository requirements validated'
 end

@@ -37,6 +37,7 @@ Usage
 -----
   python3 patch-user32-msgwait.py            # apply (backs up to *.stock)
   python3 patch-user32-msgwait.py --revert   # restore the stock DLL
+  python3 patch-user32-msgwait.py --check    # verify only; exit 0 iff patched
   python3 patch-user32-msgwait.py --dll PATH # patch a specific user32.dll
 """
 
@@ -96,6 +97,26 @@ def fail(msg):
     sys.exit("error: " + msg)
 
 
+def build_cave():
+    """Return the cave bytes with every rip-relative displacement filled in."""
+    cave = bytearray(CAVE_BIN)
+
+    # disp32 at cave offset disp_off; rip = CAVE_RVA + disp_off + 4
+    def fixup(disp_off, target_rva):
+        struct.pack_into("<i", cave, disp_off, target_rva - (CAVE_RVA + disp_off + 4))
+
+    if cave[0x36:0x3C] != bytes.fromhex("ff 15 11 11 11 11"):
+        fail("embedded cave blob does not match user32-msgwait-cave.S")
+    fixup(0x38, IAT_EX_RVA)                       # call NtUserMsgWaitForMultipleObjectsEx
+    if cave[0x70:0x77] != bytes.fromhex("4c 8d 0d 22 22 22 22"):
+        fail("embedded cave blob does not match user32-msgwait-cave.S")
+    fixup(0x73, CAVE_RVA + TARGET_STR_OFF)        # lea -> "aviutl2.exe"
+    if cave[0xA9:0xAF] != bytes.fromhex("ff 15 11 11 11 11"):
+        fail("embedded cave blob does not match user32-msgwait-cave.S")
+    fixup(0xAB, IAT_GQS_RVA)                      # call NtUserGetQueueStatus
+    return cave
+
+
 def apply(dll_path):
     with open(dll_path, "rb") as f:
         d = bytearray(f.read())
@@ -110,7 +131,7 @@ def apply(dll_path):
         fail("hook site 0x%x has unexpected bytes %s; this is a different "
              "GE-Proton build (re-derive the offsets first)"
              % (HOOK_RVA, d[HOOK_RVA:HOOK_RVA + 7].hex(" ")))
-    cave = bytearray(CAVE_BIN)
+    cave = build_cave()
     if CAVE_RVA + len(cave) > 0x96000:
         fail("cave does not fit into the .text mapping")
     region = d[CAVE_RVA:CAVE_RVA + len(cave)]
@@ -130,22 +151,8 @@ def apply(dll_path):
     else:
         print("backup already present, not touching it: %s" % stock)
 
-    # --- fix up the cave's rip-relative displacements ---------------------
-    def fixup(disp_off, target_rva):
-        # disp32 at cave offset disp_off; rip = CAVE_RVA + disp_off + 4
-        struct.pack_into("<i", cave, disp_off, target_rva - (CAVE_RVA + disp_off + 4))
-
-    if cave[0x36:0x3C] != bytes.fromhex("ff 15 11 11 11 11"):
-        fail("embedded cave blob does not match user32-msgwait-cave.S")
-    fixup(0x38, IAT_EX_RVA)                       # call NtUserMsgWaitForMultipleObjectsEx
-    if cave[0x70:0x77] != bytes.fromhex("4c 8d 0d 22 22 22 22"):
-        fail("embedded cave blob does not match user32-msgwait-cave.S")
-    fixup(0x73, CAVE_RVA + TARGET_STR_OFF)        # lea -> "aviutl2.exe"
-    if cave[0xA9:0xAF] != bytes.fromhex("ff 15 11 11 11 11"):
-        fail("embedded cave blob does not match user32-msgwait-cave.S")
-    fixup(0xAB, IAT_GQS_RVA)                      # call NtUserGetQueueStatus
-
     # --- apply ------------------------------------------------------------
+    # cave already carries the fixed-up rip displacements (see build_cave)
     d[CAVE_RVA:CAVE_RVA + len(cave)] = cave
     jmp = HOOK_RVA + 5 - CAVE_RVA
     d[HOOK_RVA:HOOK_RVA + 5] = b"\xe9" + struct.pack("<i", -jmp)
@@ -185,16 +192,63 @@ def revert(dll_path):
     print("restored %s from %s" % (dll_path, stock))
 
 
+def check(dll_path):
+    """Exit 0 iff the DLL carries the expected hook; print a reason otherwise."""
+    with open(dll_path, "rb") as f:
+        d = f.read()
+    cave = build_cave()
+    problems = []
+
+    if len(d) < HOOK_RVA + 5 or d[HOOK_RVA] != 0xE9:
+        problems.append("hook site 0x%x is not a jmp" % HOOK_RVA)
+    else:
+        disp, = struct.unpack_from("<i", d, HOOK_RVA + 1)
+        if HOOK_RVA + 5 + disp != CAVE_RVA:
+            problems.append("hook jumps to 0x%x instead of cave 0x%x"
+                            % (HOOK_RVA + 5 + disp, CAVE_RVA))
+
+    if len(d) < CAVE_RVA + len(cave):
+        problems.append("file is too small to contain the cave at 0x%x" % CAVE_RVA)
+    elif d[CAVE_RVA:CAVE_RVA + len(cave)] != cave:
+        problems.append("cave bytes at 0x%x do not match the expected hook code"
+                        % CAVE_RVA)
+
+    try:
+        _coff, _opt, data_dir, _secs = parse_pe(d)
+        exc_rva, exc_sz = struct.unpack_from("<II", d, data_dir + 3 * 8)
+        want = (CAVE_RVA, CAVE_RVA + len(cave), CAVE_RVA + UNWIND_OFF)
+        entries = {struct.unpack_from("<III", d, exc_rva + i * 12)
+                   for i in range(exc_sz // 12)}
+        if want not in entries:
+            problems.append("no RUNTIME_FUNCTION for the cave in .pdata")
+    except Exception as exc:                     # not a PE32+ image at all
+        problems.append("cannot read the PE exception directory (%s)" % exc)
+
+    if problems:
+        for p in problems:
+            print("not patched: %s" % p, file=sys.stderr)
+        return 1
+
+    print("user32 MsgWait stop-latency hook is present: %s" % dll_path)
+    print("  hook 0x%x -> cave 0x%x (%d bytes), unwind 0x%x"
+          % (HOOK_RVA, CAVE_RVA, len(cave), CAVE_RVA + UNWIND_OFF))
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dll", default=os.path.expanduser(DEFAULT_DLL),
                     help="path to user32.dll (default: GE-Proton AviUtl2 runner)")
     ap.add_argument("--revert", action="store_true", help="restore the stock DLL")
+    ap.add_argument("--check", action="store_true",
+                    help="verify the hook is present; exit 0 iff patched")
     args = ap.parse_args()
 
     if not os.path.isfile(args.dll):
         fail("file not found: %s" % args.dll)
+    if args.check:
+        sys.exit(check(args.dll))
     if args.revert:
         revert(args.dll)
     else:

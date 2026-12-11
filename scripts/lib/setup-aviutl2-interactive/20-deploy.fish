@@ -181,6 +181,9 @@ function validate_runtime
     runtime_runner_valid
     or die 'runtime runner validation failed'
 
+    user32_msgwait_valid
+    or die 'user32 MsgWait stop-latency hook is missing; run scripts/install-user32-msgwait.fish or --mode artifacts'
+
     artifact_preflight
 
     prefix_complete "$PREFIX"

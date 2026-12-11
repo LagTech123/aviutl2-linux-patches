@@ -160,6 +160,7 @@ function prepare_runtime_runner
     or die 'D2D1 AddArc artifact must be built first'
 
     if runtime_runner_valid
+        ensure_user32_msgwait
         success "runtime runner already contains verified DWrite and D2D1: $GE_PROTON_ROOT"
         return 0
     end
@@ -214,11 +215,14 @@ function prepare_runtime_runner
     runtime_runner_valid
     or die 'runtime runner does not contain the verified DWrite/D2D1 artifacts'
 
+    ensure_user32_msgwait
+
     sha256sum \
         "$BUILT_DWRITE" \
         "$GE_PROTON_ROOT/files/lib/wine/x86_64-windows/dwrite.dll" \
         "$BUILT_D2D1" \
-        "$GE_PROTON_ROOT/files/lib/wine/x86_64-windows/d2d1.dll"
+        "$GE_PROTON_ROOT/files/lib/wine/x86_64-windows/d2d1.dll" \
+        "$GE_PROTON_ROOT/files/lib/wine/x86_64-windows/user32.dll"
 
     success "verified runtime runner: $GE_PROTON_ROOT"
 end

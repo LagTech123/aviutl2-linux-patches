@@ -321,6 +321,25 @@ function runtime_runner_valid
     test "$installed_sha" != "$STOCK_DWRITE_SHA256"
 end
 
+# user32 MsgWait stop-latency hook (scripts/patch-user32-msgwait.py).
+function user32_msgwait_valid
+    set -l ge_user32 "$GE_PROTON_ROOT/files/lib/wine/x86_64-windows/user32.dll"
+
+    test -f "$ge_user32"
+    or return 1
+
+    python3 "$REPO/scripts/patch-user32-msgwait.py" \
+        --dll "$ge_user32" \
+        --check >/dev/null 2>&1
+end
+
+function ensure_user32_msgwait
+    note 'user32 MsgWait stop-latency hookを適用する'
+
+    fish "$REPO/scripts/install-user32-msgwait.fish" "$GE_PROTON_ROOT"
+    or die 'user32 MsgWait stop-latency hook installation failed'
+end
+
 function configure_paths
     set -g ROOT "$REQUESTED_ROOT"
     if test -z "$ROOT"

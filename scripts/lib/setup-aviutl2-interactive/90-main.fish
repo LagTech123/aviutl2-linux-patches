@@ -23,6 +23,7 @@ function run_deploy_pipeline
     bootstrap_prefix
     deploy_payload
     configure_prefix
+    ensure_user32_msgwait
     validate_runtime
 end
 
