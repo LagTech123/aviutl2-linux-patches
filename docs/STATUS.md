@@ -1,6 +1,6 @@
 # Status
 
-最終更新日: 2026-07-31
+最終更新日: 2026-12-11
 
 ## 結論
 
@@ -84,10 +84,34 @@ AviUtl2 は、元の CachyOS 環境では次の構成で実用可能な状態ま
 
 この2つを混同しない。
 
+## Intel GPU環境での確認
+
+2026-12-11 時点、次の環境でも実機確認した。
+
+| 項目 | 値 |
+| --- | --- |
+| OS | Fedora Linux 45 (KDE Plasma Desktop, Wayland) |
+| GPU | Intel Meteor Lake-P 統合グラフィックス (Mesa ANV, Mesa 26.2.8) |
+| Kernel | 7.2.11-300.fc45.x86_64 |
+| GE-Proton | 11-1 (AviUtl2専用runner) |
+| AviUtl2 | 2.1.3 |
+
+確認済み:
+
+| 項目 | 結果 |
+| --- | --- |
+| AviUtl2 起動 (DXVK / DWrite / d2d1 / user32 hook 全適用) | 確認済み |
+| preview再生の黒帯・低fps解消 (DXVK Intel readback: 約28fps → 約113fps) | 確認済み |
+| 停止遅延の解消 (user32 MsgWait hook 適用後、space停止・再生中のクリックが即時) | 確認済み |
+| 日本語UIの表示 | 確認済み |
+| タイムラインの長いラベルが矩形内にクリップされる (d2d1 CLIP) | 確認済み |
+
+この環境では Fcitx5 / Mozc、公式Catalog、NVDEC、`GUI-VERIFIED` 診断フローは再実施していない (NVIDIA環境の確認事項のまま)。
+
 ## 未検証・保証外
 
 - AMD GPU
-- Intel GPU
+- Intel GPU (Meteor Lake / Mesa ANV 以外。Intel公式driverや別世代Mesaも未検証)
 - GE-Proton 11-1 以外
 - DXVK 2.7.1 以外
 - NVIDIA Driver 610.43.3 以外

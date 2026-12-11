@@ -128,7 +128,10 @@ Apply or revert:
 ```bash
 python3 scripts/patch-user32-msgwait.py           # apply (backs up to user32.dll.stock)
 python3 scripts/patch-user32-msgwait.py --revert  # restore the stock DLL
+python3 scripts/patch-user32-msgwait.py --check   # verify; exit 0 iff patched
 ```
+
+`scripts/install-user32-msgwait.fish <GE_PROTON_ROOT>` wraps apply + verify for a whole runner, and the interactive setup calls it automatically in the `full`, `artifacts`, and `deploy` modes; `validate` fails when the hook is missing. This is how every runner produced by this repository gets the fix.
 
 The script sanity-checks the hook-site bytes, the zero-filled cave region, and the `.pdata` slack before writing anything, so it fails cleanly instead of corrupting a DLL from a different GE-Proton build. All RVAs above are specific to the GE-Proton 11-1 wine-11.0 build and must be re-derived for any other build.
 
